@@ -1,0 +1,27 @@
+# Admin Directory - Full Access
+<IfModule mod_authz_core.c>
+    Require all granted
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Allow from all
+    Satisfy any
+</IfModule>
+
+# Directory Index
+DirectoryIndex index.php
+
+# Options
+Options +FollowSymLinks -Indexes
+
+# Disable rewrite inheritance from parent
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /omu-admin/
+    
+    # All requests go to index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>

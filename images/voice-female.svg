@@ -1,0 +1,51 @@
+<svg width="800" height="500" viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5b21b6"/>
+      <stop offset="48%" stop-color="#db2777"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <radialGradient id="lightA" cx="0.2" cy="0.14" r="0.72">
+      <stop offset="0%" stop-color="#fbcfe8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#fbcfe8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lightB" cx="0.82" cy="0.35" r="0.62">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#c4b5fd" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur12" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <rect width="800" height="500" fill="url(#lightA)"/>
+  <rect width="800" height="500" fill="url(#lightB)"/>
+
+  <g opacity="0.26">
+    <path d="M-40 360C80 300 200 320 320 360C430 396 540 410 660 356C740 322 790 320 860 348V500H-40V360Z" fill="#f5d0fe"/>
+    <path d="M-40 406C90 340 230 350 350 395C470 440 590 455 710 405C760 384 810 384 860 400V500H-40V406Z" fill="#67e8f9" fill-opacity="0.35"/>
+  </g>
+
+  <g opacity="0.7" filter="url(#blur12)">
+    <circle cx="138" cy="106" r="52" fill="#f9a8d4"/>
+    <circle cx="690" cy="122" r="48" fill="#a78bfa"/>
+  </g>
+
+  <g fill="none" stroke="#fdf4ff" stroke-linecap="round" stroke-width="4" opacity="0.55">
+    <path d="M74 234C126 206 172 206 224 234"/>
+    <path d="M76 256C132 228 180 228 236 256"/>
+    <path d="M576 222C628 194 674 194 726 222"/>
+  </g>
+
+  <g transform="translate(312 118)">
+    <ellipse cx="88" cy="316" rx="145" ry="58" fill="#0f172a" fill-opacity="0.45"/>
+    <path d="M18 284C18 210 42 158 86 158C130 158 158 210 158 284V316H18V284Z" fill="#fbcfe8" fill-opacity="0.9"/>
+    <circle cx="88" cy="124" r="62" fill="#fde7f3"/>
+    <path d="M28 124C28 78 56 44 88 44C120 44 148 78 148 124C142 108 128 98 112 98H64C48 98 34 108 28 124Z" fill="#2e1065"/>
+    <path d="M44 188C58 206 72 214 88 214C104 214 120 206 132 188V284H44V188Z" fill="#fdf2f8"/>
+    <rect x="170" y="180" width="28" height="98" rx="14" fill="#fce7f3"/>
+    <rect x="178" y="156" width="12" height="38" rx="6" fill="#fbcfe8"/>
+    <circle cx="184" cy="152" r="20" fill="#f9a8d4"/>
+  </g>
+</svg>

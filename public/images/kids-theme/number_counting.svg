@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="kids theme number_counting">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A3E635"/>
+      <stop offset="55%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#g)"/>
+  <circle cx="520" cy="84" r="76" fill="rgba(255,255,255,0.20)"/>
+  <circle cx="96" cy="286" r="102" fill="rgba(255,255,255,0.12)"/>
+  <rect x="26" y="26" width="588" height="308" rx="26" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="3"/>
+  <text x="46" y="124" fill="#ffffff" font-size="64" font-weight="800" font-family="Arial, Helvetica, sans-serif">123</text>
+  <text x="46" y="196" fill="#ffffff" fill-opacity="0.96" font-size="40" font-weight="700" font-family="Arial, Helvetica, sans-serif">COUNTING</text>
+</svg>

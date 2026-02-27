@@ -1,0 +1,14 @@
+[
+  {
+    "itemId": 101,
+    "itemName": "태명송",
+    "topName": "아이",
+    "middleName": "시작",
+    "error": {
+      "timestamp": "2026-02-24T13:18:06.465Z",
+      "code": "FILE_OPERATION_ERROR",
+      "message": "Failed to create directory: EPERM: operation not permitted, mkdir 'X:\\domains\\omu.co.kr\\public_html\\images\\category-thumbs\\items'",
+      "suggestion": "Check file system permissions and available disk space"
+    }
+  }
+]

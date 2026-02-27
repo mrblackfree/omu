@@ -1,0 +1,1166 @@
+﻿<?php
+require_once __DIR__ . '/../../Core/Database.php';
+
+class DashboardController
+{
+    private const STUDIO_MODAL_NOTICE_MAX_SLIDES = 20;
+    private $db = null;
+
+    public function __construct()
+    {
+        try {
+            $this->db = Database::getInstance()->getConnection();
+        } catch (Exception $e) {
+            $this->db = null;
+        }
+    }
+
+    private function checkAuth()
+    {
+        if (!isset($_SESSION['admin_logged_in']) || $_SESSION['admin_logged_in'] !== true) {
+            http_response_code(403);
+            header('Location: /?error=admin_only');
+            exit;
+        }
+    }
+
+    public function login()
+    {
+        if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
+            header('Location: /omu-admin/?page=dashboard');
+            exit;
+        }
+        $view = 'login';
+        require_once __DIR__ . '/../../Views/admin/login.php';
+    }
+
+    public function authenticate()
+    {
+        $email = $_POST['email'] ?? '';
+        $password = $_POST['password'] ?? '';
+
+        if (!$this->db) {
+            $error = 'Database connection error';
+            require_once __DIR__ . '/../../Views/admin/login.php';
+            return;
+        }
+
+        try {
+            $stmt = $this->db->prepare("SELECT * FROM users WHERE email = ? AND role = 'admin'");
+            $stmt->execute([$email]);
+            $user = $stmt->fetch();
+
+            if ($user && password_verify($password, $user['password'])) {
+                $_SESSION['admin_logged_in'] = true;
+                $_SESSION['admin_id'] = $user['id'];
+                $_SESSION['admin_email'] = $user['email'];
+                header('Location: /omu-admin/?page=dashboard');
+                exit;
+            }
+
+            $error = 'Invalid email or password.';
+            require_once __DIR__ . '/../../Views/admin/login.php';
+        } catch (Exception $e) {
+            $error = 'Authentication error: ' . $e->getMessage();
+            require_once __DIR__ . '/../../Views/admin/login.php';
+        }
+    }
+
+    public function logout()
+    {
+        session_destroy();
+        header('Location: /');
+        exit;
+    }
+
+    public function index()
+    {
+        $this->checkAuth();
+        $engagementStats = $this->getSongEngagementStats();
+        $generationStats = $this->getGenerationAnalyticsStats();
+        $view = 'dashboard';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function categories()
+    {
+        $this->checkAuth();
+        $view = 'categories';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function users()
+    {
+        $this->checkAuth();
+        require_once __DIR__ . '/../../Core/SubscriptionService.php';
+
+        $message = '';
+        $error = '';
+        $subscriptionPlans = [];
+        $planCatalog = SubscriptionService::getPlanCatalog(true);
+        foreach ($planCatalog as $planKey => $planDef) {
+            if (($planDef['type'] ?? '') === 'subscription' && !empty($planDef['is_active'])) {
+                $subscriptionPlans[$planKey] = $planDef;
+            }
+        }
+        SubscriptionService::ensureSubscriptionTable($this->db);
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            try {
+                $action = $_POST['action'] ?? '';
+                $userId = (int) ($_POST['user_id'] ?? 0);
+
+                if ($action === 'change_role' && $userId > 0) {
+                    $newRole = $_POST['role'] ?? 'user';
+
+                    if ($userId === (int) $_SESSION['admin_id'] && $newRole !== 'admin') {
+                        throw new Exception('You cannot remove your own admin role.');
+                    }
+
+                    $stmt = $this->db->prepare("UPDATE users SET role = ? WHERE id = ?");
+                    $stmt->execute([$newRole, $userId]);
+                    $message = 'User role updated.';
+                } elseif ($action === 'delete_user' && $userId > 0) {
+                    if ($userId === (int) $_SESSION['admin_id']) {
+                        throw new Exception('You cannot delete your own account.');
+                    }
+
+                    $stmt = $this->db->prepare("DELETE FROM users WHERE id = ?");
+                    $stmt->execute([$userId]);
+                    $message = 'User deleted.';
+                } elseif ($action === 'update_credits' && $userId > 0) {
+                    $mode = $_POST['credit_mode'] ?? 'set';
+                    $creditInput = (int) ($_POST['credits'] ?? 0);
+                    $description = trim($_POST['description'] ?? 'Admin credit update');
+
+                    $this->db->beginTransaction();
+
+                    $stmt = $this->db->prepare("SELECT id, credits FROM users WHERE id = ?");
+                    $stmt->execute([$userId]);
+                    $targetUser = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                    if (!$targetUser) {
+                        throw new Exception('User not found.');
+                    }
+
+                    $currentCredits = (int) ($targetUser['credits'] ?? 0);
+                    if ($mode === 'adjust') {
+                        $newCredits = max(0, $currentCredits + $creditInput);
+                    } else {
+                        $newCredits = max(0, $creditInput);
+                    }
+                    $delta = $newCredits - $currentCredits;
+
+                    $stmt = $this->db->prepare("UPDATE users SET credits = ? WHERE id = ?");
+                    $stmt->execute([$newCredits, $userId]);
+
+                    if ($delta !== 0 && $this->tableExists('credit_transactions')) {
+                        $columns = $this->getTableColumns('credit_transactions');
+
+                        if (isset($columns['transaction_type'])) {
+                            $insert = $this->db->prepare(
+                                "INSERT INTO credit_transactions (user_id, amount, transaction_type, description)
+                                 VALUES (?, ?, 'bonus', ?)"
+                            );
+                            $insert->execute([$userId, $delta, $description]);
+                        } elseif (isset($columns['credits']) && isset($columns['status'])) {
+                            $insert = $this->db->prepare(
+                                "INSERT INTO credit_transactions (user_id, amount, credits, plan, status)
+                                 VALUES (?, 0, ?, 'admin', 'completed')"
+                            );
+                            $insert->execute([$userId, $delta]);
+                        }
+                    }
+
+                    $this->db->commit();
+                    $message = 'Credits updated.';
+                } elseif ($action === 'update_subscription' && $userId > 0) {
+                    $subscriptionAction = trim((string) ($_POST['subscription_action'] ?? 'none'));
+                    $planKey = SubscriptionService::normalizePlanKey((string) ($_POST['subscription_plan_key'] ?? ''));
+
+                    if ($subscriptionAction === 'activate') {
+                        if ($planKey === '') {
+                            throw new Exception('Select subscription plan.');
+                        }
+
+                        $result = SubscriptionService::activateSubscription(
+                            $this->db,
+                            $userId,
+                            $planKey,
+                            'admin',
+                            'manual',
+                            'ADMIN_' . date('YmdHis')
+                        );
+                        $message = 'Subscription updated: ' . (string) ($result['plan_name'] ?? $planKey);
+                    } elseif ($subscriptionAction === 'cancel') {
+                        $cancelStmt = $this->db->prepare(
+                            "UPDATE user_subscriptions
+                             SET status = 'canceled', updated_at = NOW()
+                             WHERE user_id = ? AND status = 'active'"
+                        );
+                        $cancelStmt->execute([$userId]);
+                        $message = 'Active subscription canceled.';
+                    } else {
+                        $message = 'No subscription change applied.';
+                    }
+                }
+            } catch (Exception $e) {
+                if ($this->db && $this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
+                $error = $e->getMessage();
+            }
+        }
+
+        $search = trim($_GET['search'] ?? '');
+        $where = "WHERE 1=1";
+        $params = [];
+
+        if ($search !== '') {
+            $where .= " AND (email LIKE ? OR name LIKE ?)";
+            $params[] = "%$search%";
+            $params[] = "%$search%";
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT u.*,
+                    us.plan_key AS subscription_plan_key,
+                    us.status AS subscription_status,
+                    us.current_period_start AS subscription_start_at,
+                    us.current_period_end AS subscription_end_at,
+                    us.monthly_credits AS subscription_monthly_credits
+             FROM users u
+             LEFT JOIN (
+                 SELECT s1.*
+                 FROM user_subscriptions s1
+                 INNER JOIN (
+                     SELECT user_id, MAX(id) AS max_id
+                     FROM user_subscriptions
+                     GROUP BY user_id
+                 ) s2 ON s1.id = s2.max_id
+             ) us ON us.user_id = u.id
+             $where
+             ORDER BY u.created_at DESC"
+        );
+        $stmt->execute($params);
+        $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $view = 'users';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function credits()
+    {
+        $this->checkAuth();
+
+        require_once __DIR__ . '/../../Core/Settings.php';
+        require_once __DIR__ . '/../../Core/InviteService.php';
+
+        $message = '';
+        $error = '';
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            try {
+                $action = $_POST['action'] ?? '';
+                if ($action === 'save_credit_policy') {
+                    $creditCostPerSong = max(0, (int) ($_POST['credit_cost_per_song'] ?? 1));
+                    $inviteRewardCredits = max(0, (int) ($_POST['invite_reward_credits'] ?? 2));
+                    $signupWelcomeCredits = max(0, (int) ($_POST['signup_welcome_credits'] ?? 1));
+
+                    Settings::set('CREDIT_COST_PER_SONG', $creditCostPerSong, 'Credits deducted per song generation');
+                    Settings::set('INVITE_REWARD_CREDITS', $inviteRewardCredits, 'Credits rewarded per invite');
+                    Settings::set('SIGNUP_WELCOME_CREDITS', $signupWelcomeCredits, 'Credits granted to new users on signup');
+
+                    $message = 'Credit policy updated.';
+                }
+            } catch (Exception $e) {
+                $error = 'Credit policy save failed: ' . $e->getMessage();
+            }
+        }
+
+        $search = trim($_GET['search'] ?? '');
+        $type = trim($_GET['type'] ?? '');
+        $status = trim($_GET['status'] ?? '');
+
+        $transactions = [];
+        $summary = [
+            'users_with_credits' => 0,
+            'total_credits' => 0,
+            'total_topup' => 0,
+            'total_usage' => 0
+        ];
+        $columns = [];
+
+        if ($this->tableExists('credit_transactions')) {
+            $columns = $this->getTableColumns('credit_transactions');
+
+            $where = "WHERE 1=1";
+            $params = [];
+
+            if ($search !== '') {
+                $where .= " AND (u.email LIKE ? OR u.name LIKE ?)";
+                $params[] = "%$search%";
+                $params[] = "%$search%";
+            }
+
+            if ($type !== '') {
+                if (isset($columns['transaction_type'])) {
+                    $where .= " AND ct.transaction_type = ?";
+                    $params[] = $type;
+                } elseif (isset($columns['plan'])) {
+                    $where .= " AND ct.plan = ?";
+                    $params[] = $type;
+                }
+            }
+
+            if ($status !== '' && isset($columns['status'])) {
+                $where .= " AND ct.status = ?";
+                $params[] = $status;
+            }
+
+            $stmt = $this->db->prepare(
+                "SELECT ct.*, u.email, u.name
+                 FROM credit_transactions ct
+                 LEFT JOIN users u ON u.id = ct.user_id
+                 $where
+                 ORDER BY ct.created_at DESC
+                 LIMIT 300"
+            );
+            $stmt->execute($params);
+            $transactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            if (isset($columns['credits'])) {
+                $sumStmt = $this->db->query(
+                    "SELECT
+                        COALESCE(SUM(CASE WHEN credits > 0 THEN credits ELSE 0 END), 0) AS topup,
+                        COALESCE(SUM(CASE WHEN credits < 0 THEN credits ELSE 0 END), 0) AS usage_amount
+                     FROM credit_transactions"
+                );
+                $sum = $sumStmt->fetch(PDO::FETCH_ASSOC);
+                $summary['total_topup'] = (int) ($sum['topup'] ?? 0);
+                $summary['total_usage'] = abs((int) ($sum['usage_amount'] ?? 0));
+            } elseif (isset($columns['amount'])) {
+                $sumStmt = $this->db->query(
+                    "SELECT
+                        COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) AS topup,
+                        COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0) AS usage_amount
+                     FROM credit_transactions"
+                );
+                $sum = $sumStmt->fetch(PDO::FETCH_ASSOC);
+                $summary['total_topup'] = (int) ($sum['topup'] ?? 0);
+                $summary['total_usage'] = abs((int) ($sum['usage_amount'] ?? 0));
+            }
+        }
+
+        $stmt = $this->db->query(
+            "SELECT COUNT(*) AS users_with_credits, COALESCE(SUM(credits), 0) AS total_credits
+             FROM users
+             WHERE credits > 0"
+        );
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $summary['users_with_credits'] = (int) ($row['users_with_credits'] ?? 0);
+        $summary['total_credits'] = (int) ($row['total_credits'] ?? 0);
+
+        $creditCostPerSong = (int) Settings::get('CREDIT_COST_PER_SONG', 1);
+        $inviteRewardCredits = (int) Settings::get('INVITE_REWARD_CREDITS', 2);
+        $signupWelcomeCredits = (int) Settings::get('SIGNUP_WELCOME_CREDITS', 1);
+
+        $inviteInsightsSummary = [
+            'total_links' => 0,
+            'total_clicks' => 0,
+            'total_signups' => 0,
+            'total_rewards' => 0,
+            'total_reward_credits' => 0,
+            'click_to_signup_rate' => 0.0,
+            'signup_to_reward_rate' => 0.0
+        ];
+        $inviteTopInviters = [];
+        $inviteRecentEvents = [];
+
+        if ($this->db && class_exists('InviteService')) {
+            try {
+                InviteService::ensureSchema($this->db);
+
+                $summaryStmt = $this->db->query("
+                    SELECT
+                        (SELECT COUNT(*) FROM invite_profiles) AS total_links,
+                        (SELECT COUNT(*) FROM invite_events WHERE event_type = 'click') AS total_clicks,
+                        (SELECT COUNT(*) FROM invite_attributions) AS total_signups,
+                        (SELECT COUNT(*) FROM invite_rewards WHERE status = 'completed') AS total_rewards,
+                        (SELECT COALESCE(SUM(credits), 0) FROM invite_rewards WHERE status = 'completed') AS total_reward_credits
+                ");
+                $summaryRow = $summaryStmt ? $summaryStmt->fetch(PDO::FETCH_ASSOC) : [];
+                if (is_array($summaryRow)) {
+                    $inviteInsightsSummary['total_links'] = (int) ($summaryRow['total_links'] ?? 0);
+                    $inviteInsightsSummary['total_clicks'] = (int) ($summaryRow['total_clicks'] ?? 0);
+                    $inviteInsightsSummary['total_signups'] = (int) ($summaryRow['total_signups'] ?? 0);
+                    $inviteInsightsSummary['total_rewards'] = (int) ($summaryRow['total_rewards'] ?? 0);
+                    $inviteInsightsSummary['total_reward_credits'] = (int) ($summaryRow['total_reward_credits'] ?? 0);
+                }
+
+                if ($inviteInsightsSummary['total_clicks'] > 0) {
+                    $inviteInsightsSummary['click_to_signup_rate'] = round(
+                        ($inviteInsightsSummary['total_signups'] / $inviteInsightsSummary['total_clicks']) * 100,
+                        1
+                    );
+                }
+                if ($inviteInsightsSummary['total_signups'] > 0) {
+                    $inviteInsightsSummary['signup_to_reward_rate'] = round(
+                        ($inviteInsightsSummary['total_rewards'] / $inviteInsightsSummary['total_signups']) * 100,
+                        1
+                    );
+                }
+
+                $topInvitersStmt = $this->db->query("
+                    SELECT
+                        ip.user_id,
+                        ip.invite_code,
+                        u.name,
+                        u.email,
+                        COALESCE(ec.click_count, 0) AS click_count,
+                        COALESCE(sa.signup_count, 0) AS signup_count,
+                        COALESCE(rw.reward_count, 0) AS reward_count,
+                        COALESCE(rw.reward_credits, 0) AS reward_credits
+                    FROM invite_profiles ip
+                    LEFT JOIN users u ON u.id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS click_count
+                        FROM invite_events
+                        WHERE event_type = 'click'
+                        GROUP BY inviter_user_id
+                    ) ec ON ec.inviter_user_id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS signup_count
+                        FROM invite_attributions
+                        GROUP BY inviter_user_id
+                    ) sa ON sa.inviter_user_id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS reward_count, COALESCE(SUM(credits), 0) AS reward_credits
+                        FROM invite_rewards
+                        WHERE status = 'completed'
+                        GROUP BY inviter_user_id
+                    ) rw ON rw.inviter_user_id = ip.user_id
+                    ORDER BY reward_credits DESC, signup_count DESC, click_count DESC, ip.user_id DESC
+                    LIMIT 20
+                ");
+                $inviteTopInviters = $topInvitersStmt ? $topInvitersStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+                $recentEventsStmt = $this->db->query("
+                    SELECT
+                        ie.id,
+                        ie.event_type,
+                        ie.invite_code,
+                        ie.created_at,
+                        inviter.name AS inviter_name,
+                        inviter.email AS inviter_email,
+                        invitee.name AS invitee_name,
+                        invitee.email AS invitee_email
+                    FROM invite_events ie
+                    LEFT JOIN users inviter ON inviter.id = ie.inviter_user_id
+                    LEFT JOIN users invitee ON invitee.id = ie.invitee_user_id
+                    ORDER BY ie.created_at DESC
+                    LIMIT 40
+                ");
+                $inviteRecentEvents = $recentEventsStmt ? $recentEventsStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+            } catch (Exception $inviteException) {
+                // Keep credits page available even if invite analytics query fails.
+            }
+        }
+
+        $view = 'credits';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+    public function settings()
+    {
+        $this->checkAuth();
+
+        require_once __DIR__ . '/../../Core/Settings.php';
+        require_once __DIR__ . '/../../Core/I18nService.php';
+
+        $message = '';
+        $error = '';
+
+        if (<?php
+require_once __DIR__ . '/../../Core/Database.php';
+
+class DashboardController
+{
+    private const STUDIO_MODAL_NOTICE_MAX_SLIDES = 20;
+    private $db = null;
+
+    public function __construct()
+    {
+        try {
+            $this->db = Database::getInstance()->getConnection();
+        } catch (Exception $e) {
+            $this->db = null;
+        }
+    }
+
+    private function checkAuth()
+    {
+        if (!isset($_SESSION['admin_logged_in']) || $_SESSION['admin_logged_in'] !== true) {
+            http_response_code(403);
+            header('Location: /?error=admin_only');
+            exit;
+        }
+    }
+
+    public function login()
+    {
+        if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
+            header('Location: /omu-admin/?page=dashboard');
+            exit;
+        }
+        $view = 'login';
+        require_once __DIR__ . '/../../Views/admin/login.php';
+    }
+
+    public function authenticate()
+    {
+        $email = $_POST['email'] ?? '';
+        $password = $_POST['password'] ?? '';
+
+        if (!$this->db) {
+            $error = 'Database connection error';
+            require_once __DIR__ . '/../../Views/admin/login.php';
+            return;
+        }
+
+        try {
+            $stmt = $this->db->prepare("SELECT * FROM users WHERE email = ? AND role = 'admin'");
+            $stmt->execute([$email]);
+            $user = $stmt->fetch();
+
+            if ($user && password_verify($password, $user['password'])) {
+                $_SESSION['admin_logged_in'] = true;
+                $_SESSION['admin_id'] = $user['id'];
+                $_SESSION['admin_email'] = $user['email'];
+                header('Location: /omu-admin/?page=dashboard');
+                exit;
+            }
+
+            $error = 'Invalid email or password.';
+            require_once __DIR__ . '/../../Views/admin/login.php';
+        } catch (Exception $e) {
+            $error = 'Authentication error: ' . $e->getMessage();
+            require_once __DIR__ . '/../../Views/admin/login.php';
+        }
+    }
+
+    public function logout()
+    {
+        session_destroy();
+        header('Location: /');
+        exit;
+    }
+
+    public function index()
+    {
+        $this->checkAuth();
+        $engagementStats = $this->getSongEngagementStats();
+        $generationStats = $this->getGenerationAnalyticsStats();
+        $view = 'dashboard';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function categories()
+    {
+        $this->checkAuth();
+        $view = 'categories';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function users()
+    {
+        $this->checkAuth();
+        require_once __DIR__ . '/../../Core/SubscriptionService.php';
+
+        $message = '';
+        $error = '';
+        $subscriptionPlans = [];
+        $planCatalog = SubscriptionService::getPlanCatalog(true);
+        foreach ($planCatalog as $planKey => $planDef) {
+            if (($planDef['type'] ?? '') === 'subscription' && !empty($planDef['is_active'])) {
+                $subscriptionPlans[$planKey] = $planDef;
+            }
+        }
+        SubscriptionService::ensureSubscriptionTable($this->db);
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            try {
+                $action = $_POST['action'] ?? '';
+                $userId = (int) ($_POST['user_id'] ?? 0);
+
+                if ($action === 'change_role' && $userId > 0) {
+                    $newRole = $_POST['role'] ?? 'user';
+
+                    if ($userId === (int) $_SESSION['admin_id'] && $newRole !== 'admin') {
+                        throw new Exception('You cannot remove your own admin role.');
+                    }
+
+                    $stmt = $this->db->prepare("UPDATE users SET role = ? WHERE id = ?");
+                    $stmt->execute([$newRole, $userId]);
+                    $message = 'User role updated.';
+                } elseif ($action === 'delete_user' && $userId > 0) {
+                    if ($userId === (int) $_SESSION['admin_id']) {
+                        throw new Exception('You cannot delete your own account.');
+                    }
+
+                    $stmt = $this->db->prepare("DELETE FROM users WHERE id = ?");
+                    $stmt->execute([$userId]);
+                    $message = 'User deleted.';
+                } elseif ($action === 'update_credits' && $userId > 0) {
+                    $mode = $_POST['credit_mode'] ?? 'set';
+                    $creditInput = (int) ($_POST['credits'] ?? 0);
+                    $description = trim($_POST['description'] ?? 'Admin credit update');
+
+                    $this->db->beginTransaction();
+
+                    $stmt = $this->db->prepare("SELECT id, credits FROM users WHERE id = ?");
+                    $stmt->execute([$userId]);
+                    $targetUser = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                    if (!$targetUser) {
+                        throw new Exception('User not found.');
+                    }
+
+                    $currentCredits = (int) ($targetUser['credits'] ?? 0);
+                    if ($mode === 'adjust') {
+                        $newCredits = max(0, $currentCredits + $creditInput);
+                    } else {
+                        $newCredits = max(0, $creditInput);
+                    }
+                    $delta = $newCredits - $currentCredits;
+
+                    $stmt = $this->db->prepare("UPDATE users SET credits = ? WHERE id = ?");
+                    $stmt->execute([$newCredits, $userId]);
+
+                    if ($delta !== 0 && $this->tableExists('credit_transactions')) {
+                        $columns = $this->getTableColumns('credit_transactions');
+
+                        if (isset($columns['transaction_type'])) {
+                            $insert = $this->db->prepare(
+                                "INSERT INTO credit_transactions (user_id, amount, transaction_type, description)
+                                 VALUES (?, ?, 'bonus', ?)"
+                            );
+                            $insert->execute([$userId, $delta, $description]);
+                        } elseif (isset($columns['credits']) && isset($columns['status'])) {
+                            $insert = $this->db->prepare(
+                                "INSERT INTO credit_transactions (user_id, amount, credits, plan, status)
+                                 VALUES (?, 0, ?, 'admin', 'completed')"
+                            );
+                            $insert->execute([$userId, $delta]);
+                        }
+                    }
+
+                    $this->db->commit();
+                    $message = 'Credits updated.';
+                } elseif ($action === 'update_subscription' && $userId > 0) {
+                    $subscriptionAction = trim((string) ($_POST['subscription_action'] ?? 'none'));
+                    $planKey = SubscriptionService::normalizePlanKey((string) ($_POST['subscription_plan_key'] ?? ''));
+
+                    if ($subscriptionAction === 'activate') {
+                        if ($planKey === '') {
+                            throw new Exception('Select subscription plan.');
+                        }
+
+                        $result = SubscriptionService::activateSubscription(
+                            $this->db,
+                            $userId,
+                            $planKey,
+                            'admin',
+                            'manual',
+                            'ADMIN_' . date('YmdHis')
+                        );
+                        $message = 'Subscription updated: ' . (string) ($result['plan_name'] ?? $planKey);
+                    } elseif ($subscriptionAction === 'cancel') {
+                        $cancelStmt = $this->db->prepare(
+                            "UPDATE user_subscriptions
+                             SET status = 'canceled', updated_at = NOW()
+                             WHERE user_id = ? AND status = 'active'"
+                        );
+                        $cancelStmt->execute([$userId]);
+                        $message = 'Active subscription canceled.';
+                    } else {
+                        $message = 'No subscription change applied.';
+                    }
+                }
+            } catch (Exception $e) {
+                if ($this->db && $this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
+                $error = $e->getMessage();
+            }
+        }
+
+        $search = trim($_GET['search'] ?? '');
+        $where = "WHERE 1=1";
+        $params = [];
+
+        if ($search !== '') {
+            $where .= " AND (email LIKE ? OR name LIKE ?)";
+            $params[] = "%$search%";
+            $params[] = "%$search%";
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT u.*,
+                    us.plan_key AS subscription_plan_key,
+                    us.status AS subscription_status,
+                    us.current_period_start AS subscription_start_at,
+                    us.current_period_end AS subscription_end_at,
+                    us.monthly_credits AS subscription_monthly_credits
+             FROM users u
+             LEFT JOIN (
+                 SELECT s1.*
+                 FROM user_subscriptions s1
+                 INNER JOIN (
+                     SELECT user_id, MAX(id) AS max_id
+                     FROM user_subscriptions
+                     GROUP BY user_id
+                 ) s2 ON s1.id = s2.max_id
+             ) us ON us.user_id = u.id
+             $where
+             ORDER BY u.created_at DESC"
+        );
+        $stmt->execute($params);
+        $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $view = 'users';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+
+    public function credits()
+    {
+        $this->checkAuth();
+
+        require_once __DIR__ . '/../../Core/Settings.php';
+        require_once __DIR__ . '/../../Core/InviteService.php';
+
+        $message = '';
+        $error = '';
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            try {
+                $action = $_POST['action'] ?? '';
+                if ($action === 'save_credit_policy') {
+                    $creditCostPerSong = max(0, (int) ($_POST['credit_cost_per_song'] ?? 1));
+                    $inviteRewardCredits = max(0, (int) ($_POST['invite_reward_credits'] ?? 2));
+                    $signupWelcomeCredits = max(0, (int) ($_POST['signup_welcome_credits'] ?? 1));
+
+                    Settings::set('CREDIT_COST_PER_SONG', $creditCostPerSong, 'Credits deducted per song generation');
+                    Settings::set('INVITE_REWARD_CREDITS', $inviteRewardCredits, 'Credits rewarded per invite');
+                    Settings::set('SIGNUP_WELCOME_CREDITS', $signupWelcomeCredits, 'Credits granted to new users on signup');
+
+                    $message = 'Credit policy updated.';
+                }
+            } catch (Exception $e) {
+                $error = 'Credit policy save failed: ' . $e->getMessage();
+            }
+        }
+
+        $search = trim($_GET['search'] ?? '');
+        $type = trim($_GET['type'] ?? '');
+        $status = trim($_GET['status'] ?? '');
+
+        $transactions = [];
+        $summary = [
+            'users_with_credits' => 0,
+            'total_credits' => 0,
+            'total_topup' => 0,
+            'total_usage' => 0
+        ];
+        $columns = [];
+
+        if ($this->tableExists('credit_transactions')) {
+            $columns = $this->getTableColumns('credit_transactions');
+
+            $where = "WHERE 1=1";
+            $params = [];
+
+            if ($search !== '') {
+                $where .= " AND (u.email LIKE ? OR u.name LIKE ?)";
+                $params[] = "%$search%";
+                $params[] = "%$search%";
+            }
+
+            if ($type !== '') {
+                if (isset($columns['transaction_type'])) {
+                    $where .= " AND ct.transaction_type = ?";
+                    $params[] = $type;
+                } elseif (isset($columns['plan'])) {
+                    $where .= " AND ct.plan = ?";
+                    $params[] = $type;
+                }
+            }
+
+            if ($status !== '' && isset($columns['status'])) {
+                $where .= " AND ct.status = ?";
+                $params[] = $status;
+            }
+
+            $stmt = $this->db->prepare(
+                "SELECT ct.*, u.email, u.name
+                 FROM credit_transactions ct
+                 LEFT JOIN users u ON u.id = ct.user_id
+                 $where
+                 ORDER BY ct.created_at DESC
+                 LIMIT 300"
+            );
+            $stmt->execute($params);
+            $transactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            if (isset($columns['credits'])) {
+                $sumStmt = $this->db->query(
+                    "SELECT
+                        COALESCE(SUM(CASE WHEN credits > 0 THEN credits ELSE 0 END), 0) AS topup,
+                        COALESCE(SUM(CASE WHEN credits < 0 THEN credits ELSE 0 END), 0) AS usage_amount
+                     FROM credit_transactions"
+                );
+                $sum = $sumStmt->fetch(PDO::FETCH_ASSOC);
+                $summary['total_topup'] = (int) ($sum['topup'] ?? 0);
+                $summary['total_usage'] = abs((int) ($sum['usage_amount'] ?? 0));
+            } elseif (isset($columns['amount'])) {
+                $sumStmt = $this->db->query(
+                    "SELECT
+                        COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) AS topup,
+                        COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0) AS usage_amount
+                     FROM credit_transactions"
+                );
+                $sum = $sumStmt->fetch(PDO::FETCH_ASSOC);
+                $summary['total_topup'] = (int) ($sum['topup'] ?? 0);
+                $summary['total_usage'] = abs((int) ($sum['usage_amount'] ?? 0));
+            }
+        }
+
+        $stmt = $this->db->query(
+            "SELECT COUNT(*) AS users_with_credits, COALESCE(SUM(credits), 0) AS total_credits
+             FROM users
+             WHERE credits > 0"
+        );
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $summary['users_with_credits'] = (int) ($row['users_with_credits'] ?? 0);
+        $summary['total_credits'] = (int) ($row['total_credits'] ?? 0);
+
+        $creditCostPerSong = (int) Settings::get('CREDIT_COST_PER_SONG', 1);
+        $inviteRewardCredits = (int) Settings::get('INVITE_REWARD_CREDITS', 2);
+        $signupWelcomeCredits = (int) Settings::get('SIGNUP_WELCOME_CREDITS', 1);
+
+        $inviteInsightsSummary = [
+            'total_links' => 0,
+            'total_clicks' => 0,
+            'total_signups' => 0,
+            'total_rewards' => 0,
+            'total_reward_credits' => 0,
+            'click_to_signup_rate' => 0.0,
+            'signup_to_reward_rate' => 0.0
+        ];
+        $inviteTopInviters = [];
+        $inviteRecentEvents = [];
+
+        if ($this->db && class_exists('InviteService')) {
+            try {
+                InviteService::ensureSchema($this->db);
+
+                $summaryStmt = $this->db->query("
+                    SELECT
+                        (SELECT COUNT(*) FROM invite_profiles) AS total_links,
+                        (SELECT COUNT(*) FROM invite_events WHERE event_type = 'click') AS total_clicks,
+                        (SELECT COUNT(*) FROM invite_attributions) AS total_signups,
+                        (SELECT COUNT(*) FROM invite_rewards WHERE status = 'completed') AS total_rewards,
+                        (SELECT COALESCE(SUM(credits), 0) FROM invite_rewards WHERE status = 'completed') AS total_reward_credits
+                ");
+                $summaryRow = $summaryStmt ? $summaryStmt->fetch(PDO::FETCH_ASSOC) : [];
+                if (is_array($summaryRow)) {
+                    $inviteInsightsSummary['total_links'] = (int) ($summaryRow['total_links'] ?? 0);
+                    $inviteInsightsSummary['total_clicks'] = (int) ($summaryRow['total_clicks'] ?? 0);
+                    $inviteInsightsSummary['total_signups'] = (int) ($summaryRow['total_signups'] ?? 0);
+                    $inviteInsightsSummary['total_rewards'] = (int) ($summaryRow['total_rewards'] ?? 0);
+                    $inviteInsightsSummary['total_reward_credits'] = (int) ($summaryRow['total_reward_credits'] ?? 0);
+                }
+
+                if ($inviteInsightsSummary['total_clicks'] > 0) {
+                    $inviteInsightsSummary['click_to_signup_rate'] = round(
+                        ($inviteInsightsSummary['total_signups'] / $inviteInsightsSummary['total_clicks']) * 100,
+                        1
+                    );
+                }
+                if ($inviteInsightsSummary['total_signups'] > 0) {
+                    $inviteInsightsSummary['signup_to_reward_rate'] = round(
+                        ($inviteInsightsSummary['total_rewards'] / $inviteInsightsSummary['total_signups']) * 100,
+                        1
+                    );
+                }
+
+                $topInvitersStmt = $this->db->query("
+                    SELECT
+                        ip.user_id,
+                        ip.invite_code,
+                        u.name,
+                        u.email,
+                        COALESCE(ec.click_count, 0) AS click_count,
+                        COALESCE(sa.signup_count, 0) AS signup_count,
+                        COALESCE(rw.reward_count, 0) AS reward_count,
+                        COALESCE(rw.reward_credits, 0) AS reward_credits
+                    FROM invite_profiles ip
+                    LEFT JOIN users u ON u.id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS click_count
+                        FROM invite_events
+                        WHERE event_type = 'click'
+                        GROUP BY inviter_user_id
+                    ) ec ON ec.inviter_user_id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS signup_count
+                        FROM invite_attributions
+                        GROUP BY inviter_user_id
+                    ) sa ON sa.inviter_user_id = ip.user_id
+                    LEFT JOIN (
+                        SELECT inviter_user_id, COUNT(*) AS reward_count, COALESCE(SUM(credits), 0) AS reward_credits
+                        FROM invite_rewards
+                        WHERE status = 'completed'
+                        GROUP BY inviter_user_id
+                    ) rw ON rw.inviter_user_id = ip.user_id
+                    ORDER BY reward_credits DESC, signup_count DESC, click_count DESC, ip.user_id DESC
+                    LIMIT 20
+                ");
+                $inviteTopInviters = $topInvitersStmt ? $topInvitersStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+                $recentEventsStmt = $this->db->query("
+                    SELECT
+                        ie.id,
+                        ie.event_type,
+                        ie.invite_code,
+                        ie.created_at,
+                        inviter.name AS inviter_name,
+                        inviter.email AS inviter_email,
+                        invitee.name AS invitee_name,
+                        invitee.email AS invitee_email
+                    FROM invite_events ie
+                    LEFT JOIN users inviter ON inviter.id = ie.inviter_user_id
+                    LEFT JOIN users invitee ON invitee.id = ie.invitee_user_id
+                    ORDER BY ie.created_at DESC
+                    LIMIT 40
+                ");
+                $inviteRecentEvents = $recentEventsStmt ? $recentEventsStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+            } catch (Exception $inviteException) {
+                // Keep credits page available even if invite analytics query fails.
+            }
+        }
+
+        $view = 'credits';
+        require_once __DIR__ . '/../../Views/admin/layout.php';
+    }
+    public function settings()
+    {
+        ->checkAuth();
+        require_once __DIR__ . '/../../Core/Settings.php';
+        require_once __DIR__ . '/../../Core/I18nService.php';
+         = '';
+        Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." = '';
+        if (['REQUEST_METHOD'] === 'POST') {
+            try {
+                 = ['action'] ?? '';
+                if ( === 'save_social') {
+                    Settings::set('GOOGLE_CLIENT_ID', ['google_client_id'] ?? '');
+                    Settings::set('GOOGLE_CLIENT_SECRET', ['google_client_secret'] ?? '');
+                    Settings::set('GOOGLE_REDIRECT_URI', ['google_redirect_uri'] ?? '');
+                    Settings::set('KAKAO_CLIENT_ID', ['kakao_client_id'] ?? '');
+                    Settings::set('KAKAO_CLIENT_SECRET', ['kakao_client_secret'] ?? '');
+                    Settings::set('KAKAO_REDIRECT_URI', ['kakao_redirect_uri'] ?? '');
+                    Settings::set('KAKAO_JAVASCRIPT_KEY', ['kakao_javascript_key'] ?? '');
+                    Settings::set('NAVER_CLIENT_ID', ['naver_client_id'] ?? '');
+                    Settings::set('NAVER_CLIENT_SECRET', ['naver_client_secret'] ?? '');
+                    Settings::set('NAVER_REDIRECT_URI', ['naver_redirect_uri'] ?? '');
+                     = '?? ??? ??? ???????.';
+                } elseif ( === 'save_footer') {
+                    Settings::set('FOOTER_BRAND_TITLE', trim((string) (['footer_brand_title'] ?? '')));
+                    Settings::set('FOOTER_TAGLINE', trim((string) (['footer_tagline'] ?? '')));
+                    Settings::set('FOOTER_COMPANY_NAME', trim((string) (['footer_company_name'] ?? '')));
+                    Settings::set('FOOTER_BUSINESS_INFO', trim((string) (['footer_business_info'] ?? '')));
+                    Settings::set('FOOTER_ADDRESS', trim((string) (['footer_address'] ?? '')));
+                    Settings::set('FOOTER_CONTACT_PHONE', trim((string) (['footer_contact_phone'] ?? '')));
+                    Settings::set('FOOTER_CONTACT_EMAIL', trim((string) (['footer_contact_email'] ?? '')));
+                    Settings::set('FOOTER_COPYRIGHT', trim((string) (['footer_copyright'] ?? '')));
+                    Settings::set('FOOTER_LINK_1_LABEL', trim((string) (['footer_link_1_label'] ?? '')));
+                    Settings::set('FOOTER_LINK_1_URL', trim((string) (['footer_link_1_url'] ?? '')));
+                    Settings::set('FOOTER_LINK_2_LABEL', trim((string) (['footer_link_2_label'] ?? '')));
+                    Settings::set('FOOTER_LINK_2_URL', trim((string) (['footer_link_2_url'] ?? '')));
+                    Settings::set('FOOTER_LINK_3_LABEL', trim((string) (['footer_link_3_label'] ?? '')));
+                    Settings::set('FOOTER_LINK_3_URL', trim((string) (['footer_link_3_url'] ?? '')));
+                     = '?? ??? ???????.';
+                } elseif ( === 'save_i18n') {
+                     = isset(['i18n_enabled']) ? '1' : '0';
+                     = I18nService::normalizeLanguageCode((string) (['i18n_default_lang'] ?? 'ko'));
+                    if ( === '') {
+                         = 'ko';
+                    }
+                     = trim((string) (['i18n_languages'] ?? ''));
+                     = I18nService::parseLanguagesInput();
+                     = false;
+                    foreach ( as ) {
+                        if ((string) (['code'] ?? '') === ) {
+                             = true;
+                            break;
+                        }
+                    }
+                    if (!) {
+                        array_unshift(, [
+                            'code' => ,
+                            'label' => strtoupper(),
+                            'native_label' => strtoupper(),
+                        ]);
+                    }
+                     = isset(['i18n_auto_translate']) ? '1' : '0';
+                     = trim((string) (['i18n_provider'] ?? 'google_free'));
+                    if (!in_array(, ['google_free'], true)) {
+                         = 'google_free';
+                    }
+                     = (int) (['i18n_max_text_length'] ?? 220);
+                    if ( < 40) {
+                         = 40;
+                    } elseif ( > 1000) {
+                         = 1000;
+                    }
+                    Settings::set('I18N_ENABLED', , 'Enable multilingual UI translation');
+                    Settings::set('I18N_DEFAULT_LANG', , 'Default language code');
+                    Settings::set('I18N_LANGUAGES_JSON', json_encode(, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'Enabled language list JSON');
+                    Settings::set('I18N_AUTO_TRANSLATE', , 'Enable automatic translation for unknown text');
+                    Settings::set('I18N_TRANSLATION_PROVIDER', , 'Translation provider key');
+                    Settings::set('I18N_MAX_TEXT_LENGTH', (string) , 'Maximum text length for auto translation');
+                    Settings::clearCache();
+                     = '??? ??? ???????.';
+                }
+            } catch (Exception ) {
+                Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." System.Management.Automation.IncompleteParseException: The string is missing the terminator: "@.
+   at System.Management.Automation.AutomationEngine.ParseScriptBlock(String script, String fileName, Boolean interactiveCommand)
+   at System.Management.Automation.Runspaces.Command.CreateCommandProcessor(ExecutionContext executionContext, CommandFactory commandFactory, Boolean addToHistory, CommandOrigin origin)
+   at System.Management.Automation.Runspaces.LocalPipeline.CreatePipelineProcessor()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeHelper()
+   at System.Management.Automation.Runspaces.LocalPipeline.InvokeThreadProc() Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported." Exception calling "ReadLine" with "2" argument(s): "Specified method is not supported

@@ -1,0 +1,24 @@
+# Secrets
+.env
+.env.*
+
+# Local/editor
+.vscode/
+
+# Temporary working directories/files
+.codex_tmp/
+.tmp_jsdom/
+.tmp_sessions/
+tmp_jsdom_pkg/
+tmp_*.js
+tmp_*.html
+
+# Runtime/generated data
+storage/logs/
+storage/tasks/
+uploads/
+
+# OS/log artifacts
+*.log
+Thumbs.db
+.DS_Store

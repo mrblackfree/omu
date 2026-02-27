@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" aria-label="South Korea flag">
+  <rect width="160" height="100" fill="#ffffff"/>
+
+  <g transform="translate(80 50)">
+    <path d="M0 -20A20 20 0 0 1 0 20A10 10 0 0 0 0 0A10 10 0 0 1 0 -20Z" fill="#cd2e3a"/>
+    <path d="M0 20A20 20 0 0 1 0 -20A10 10 0 0 0 0 0A10 10 0 0 1 0 20Z" fill="#0047a0"/>
+  </g>
+
+  <g stroke="#111111" stroke-width="4" stroke-linecap="square">
+    <g transform="translate(28 24) rotate(-35)">
+      <line x1="-10" y1="-8" x2="10" y2="-8"/>
+      <line x1="-10" y1="0" x2="10" y2="0"/>
+      <line x1="-10" y1="8" x2="10" y2="8"/>
+    </g>
+
+    <g transform="translate(132 24) rotate(35)">
+      <line x1="-10" y1="-8" x2="-3" y2="-8"/>
+      <line x1="3" y1="-8" x2="10" y2="-8"/>
+      <line x1="-10" y1="0" x2="10" y2="0"/>
+      <line x1="-10" y1="8" x2="-3" y2="8"/>
+      <line x1="3" y1="8" x2="10" y2="8"/>
+    </g>
+
+    <g transform="translate(28 76) rotate(35)">
+      <line x1="-10" y1="-8" x2="10" y2="-8"/>
+      <line x1="-10" y1="0" x2="-3" y2="0"/>
+      <line x1="3" y1="0" x2="10" y2="0"/>
+      <line x1="-10" y1="8" x2="10" y2="8"/>
+    </g>
+
+    <g transform="translate(132 76) rotate(-35)">
+      <line x1="-10" y1="-8" x2="-3" y2="-8"/>
+      <line x1="3" y1="-8" x2="10" y2="-8"/>
+      <line x1="-10" y1="0" x2="-3" y2="0"/>
+      <line x1="3" y1="0" x2="10" y2="0"/>
+      <line x1="-10" y1="8" x2="-3" y2="8"/>
+      <line x1="3" y1="8" x2="10" y2="8"/>
+    </g>
+  </g>
+</svg>

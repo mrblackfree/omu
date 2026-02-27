@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" aria-label="United States flag">
+  <rect width="160" height="100" fill="#ffffff"/>
+
+  <g fill="#b22234">
+    <rect y="0" width="160" height="7.6923"/>
+    <rect y="15.3846" width="160" height="7.6923"/>
+    <rect y="30.7692" width="160" height="7.6923"/>
+    <rect y="46.1538" width="160" height="7.6923"/>
+    <rect y="61.5384" width="160" height="7.6923"/>
+    <rect y="76.9230" width="160" height="7.6923"/>
+    <rect y="92.3076" width="160" height="7.6923"/>
+  </g>
+
+  <rect width="64" height="53.8462" fill="#3c3b6e"/>
+
+  <g fill="#ffffff">
+    <circle cx="5" cy="4.7" r="1.2"/><circle cx="15" cy="4.7" r="1.2"/><circle cx="25" cy="4.7" r="1.2"/><circle cx="35" cy="4.7" r="1.2"/><circle cx="45" cy="4.7" r="1.2"/><circle cx="55" cy="4.7" r="1.2"/>
+    <circle cx="10" cy="10.4" r="1.2"/><circle cx="20" cy="10.4" r="1.2"/><circle cx="30" cy="10.4" r="1.2"/><circle cx="40" cy="10.4" r="1.2"/><circle cx="50" cy="10.4" r="1.2"/>
+    <circle cx="5" cy="16.1" r="1.2"/><circle cx="15" cy="16.1" r="1.2"/><circle cx="25" cy="16.1" r="1.2"/><circle cx="35" cy="16.1" r="1.2"/><circle cx="45" cy="16.1" r="1.2"/><circle cx="55" cy="16.1" r="1.2"/>
+    <circle cx="10" cy="21.8" r="1.2"/><circle cx="20" cy="21.8" r="1.2"/><circle cx="30" cy="21.8" r="1.2"/><circle cx="40" cy="21.8" r="1.2"/><circle cx="50" cy="21.8" r="1.2"/>
+    <circle cx="5" cy="27.5" r="1.2"/><circle cx="15" cy="27.5" r="1.2"/><circle cx="25" cy="27.5" r="1.2"/><circle cx="35" cy="27.5" r="1.2"/><circle cx="45" cy="27.5" r="1.2"/><circle cx="55" cy="27.5" r="1.2"/>
+    <circle cx="10" cy="33.2" r="1.2"/><circle cx="20" cy="33.2" r="1.2"/><circle cx="30" cy="33.2" r="1.2"/><circle cx="40" cy="33.2" r="1.2"/><circle cx="50" cy="33.2" r="1.2"/>
+    <circle cx="5" cy="38.9" r="1.2"/><circle cx="15" cy="38.9" r="1.2"/><circle cx="25" cy="38.9" r="1.2"/><circle cx="35" cy="38.9" r="1.2"/><circle cx="45" cy="38.9" r="1.2"/><circle cx="55" cy="38.9" r="1.2"/>
+    <circle cx="10" cy="44.6" r="1.2"/><circle cx="20" cy="44.6" r="1.2"/><circle cx="30" cy="44.6" r="1.2"/><circle cx="40" cy="44.6" r="1.2"/><circle cx="50" cy="44.6" r="1.2"/>
+    <circle cx="5" cy="50.3" r="1.2"/><circle cx="15" cy="50.3" r="1.2"/><circle cx="25" cy="50.3" r="1.2"/><circle cx="35" cy="50.3" r="1.2"/><circle cx="45" cy="50.3" r="1.2"/><circle cx="55" cy="50.3" r="1.2"/>
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Kakao Talk">
+  <path
+    d="M128 28C70 28 24 66 24 114c0 33 21 62 52 77l-16 50c-2 6 5 10 10 6l48-36c3 .2 7 .3 10 .3 58 0 104-38 104-86S186 28 128 28z"
+    fill="#4B2C28"
+    stroke="#000"
+    stroke-width="12"
+    stroke-linejoin="round" />
+  <text
+    x="128"
+    y="148"
+    text-anchor="middle"
+    font-size="78"
+    font-weight="900"
+    font-family="'Arial Black', Impact, sans-serif"
+    letter-spacing="1.5"
+    fill="#FEE500">TALK</text>
+</svg>

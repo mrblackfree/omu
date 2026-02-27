@@ -1,0 +1,134 @@
+[
+    {
+        "id":  "morning_wakeup",
+        "title":  "아침 기상송",
+        "subtitle":  "하루를 밝게 여는 루틴 노래",
+        "thumb_text":  "기상송",
+        "accent":  "from-amber-300 via-orange-300 to-pink-300",
+        "style":  "kids pop, bright ukulele, hand claps, simple rhythm, child-friendly vocal",
+        "title_suffix":  "아침 노래",
+        "prompt":  "유아와 어린이를 위한 즐거운 기상 노래를 만들어 주세요. 짧고 반복적인 문장으로 쉽게 따라 부를 수 있게 구성해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/morning_wakeup.png"
+    },
+    {
+        "id":  "bedtime_lullaby",
+        "title":  "잠자리 자장가",
+        "subtitle":  "포근하고 잔잔한 수면 분위기",
+        "thumb_text":  "자장가",
+        "accent":  "from-sky-300 via-indigo-300 to-violet-300",
+        "style":  "soft lullaby, gentle piano, warm strings, slow tempo, soothing vocal",
+        "title_suffix":  "자장가",
+        "prompt":  "어린 아이가 안심하고 들을 수 있는 부드러운 자장가를 만들어 주세요. 쉬운 단어와 단순한 멜로디로 구성해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/bedtime_lullaby.png"
+    },
+    {
+        "id":  "alphabet_time",
+        "title":  "알파벳 송",
+        "subtitle":  "교육용 따라부르기 테마",
+        "thumb_text":  "ABC",
+        "accent":  "from-emerald-300 via-teal-300 to-cyan-300",
+        "style":  "educational kids song, upbeat tempo, bouncy bass, clear enunciation",
+        "title_suffix":  "ABC 노래",
+        "prompt":  "아이들이 리듬에 맞춰 쉽게 따라 부를 수 있는 알파벳 교육 노래를 만들어 주세요. 발음이 명확해야 합니다.",
+        "image_url":  "/images/kids-theme/mcp-premium/alphabet_time.png"
+    },
+    {
+        "id":  "number_counting",
+        "title":  "숫자 세기 모험",
+        "subtitle":  "재미있는 숫자·리듬 학습",
+        "thumb_text":  "1 2 3",
+        "accent":  "from-lime-300 via-green-300 to-emerald-300",
+        "style":  "counting song, playful drums, xylophone, call-and-response pattern",
+        "title_suffix":  "숫자 노래",
+        "prompt":  "미취학 아동을 위한 숫자 세기 노래를 만들어 주세요. 쉬운 단어와 반복 카운팅 구성을 포함해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/number_counting.png"
+    },
+    {
+        "id":  "animal_friends",
+        "title":  "동물 친구들",
+        "subtitle":  "귀엽고 활기찬 캐릭터 테마",
+        "thumb_text":  "동물",
+        "accent":  "from-yellow-300 via-orange-300 to-rose-300",
+        "style":  "kids musical, lively groove, whistles, toy percussion, playful vocal",
+        "title_suffix":  "동물 노래",
+        "prompt":  "아이들이 좋아할 만한 동물 친구들 주제의 밝은 노래를 만들어 주세요. 귀여운 의성어와 쉬운 가사를 사용해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/animal_friends.png"
+    },
+    {
+        "id":  "bath_time",
+        "title":  "목욕 시간",
+        "subtitle":  "일상 루틴을 돕는 노래",
+        "thumb_text":  "목욕",
+        "accent":  "from-cyan-300 via-blue-300 to-indigo-300",
+        "style":  "light kids pop, bubbly synth, clean beat, positive vocal tone",
+        "title_suffix":  "목욕 노래",
+        "prompt":  "아이들의 목욕 시간을 즐겁게 만들어 줄 밝고 긍정적인 노래를 만들어 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/bath_time.png"
+    },
+    {
+        "id":  "clean_up",
+        "title":  "정리정돈 송",
+        "subtitle":  "행동 유도형 쉬운 리듬",
+        "thumb_text":  "정리",
+        "accent":  "from-fuchsia-300 via-pink-300 to-rose-300",
+        "style":  "action song, mid-tempo, claps, chant-friendly chorus",
+        "title_suffix":  "정리 노래",
+        "prompt":  "아이들이 정리정돈 동작을 쉽게 따라할 수 있도록 명확한 행동 단어와 반복 후렴으로 구성해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/clean_up.png"
+    },
+    {
+        "id":  "birthday_party",
+        "title":  "생일 파티",
+        "subtitle":  "축하 분위기 카드",
+        "thumb_text":  "생일",
+        "accent":  "from-rose-300 via-amber-300 to-yellow-300",
+        "style":  "party kids pop, bright brass, simple dance beat, celebratory hook",
+        "title_suffix":  "생일 노래",
+        "prompt":  "어린이를 위한 신나는 생일 축하 노래를 만들어 주세요. 안전하고 긍정적인 가사, 기억하기 쉬운 후렴을 포함해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/birthday_party.png"
+    },
+    {
+        "id":  "rainy_day",
+        "title":  "비 오는 날 놀이",
+        "subtitle":  "실내 놀이 감성",
+        "thumb_text":  "비 오는 날",
+        "accent":  "from-slate-300 via-sky-300 to-cyan-300",
+        "style":  "light acoustic kids tune, soft drums, playful melody, cozy mood",
+        "title_suffix":  "비 오는 날 노래",
+        "prompt":  "비 오는 날 실내에서 즐겁게 들을 수 있는 어린이 노래를 만들어 주세요. 상상력을 자극하는 밝은 분위기로 구성해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/rainy_day.png"
+    },
+    {
+        "id":  "kindness_theme",
+        "title":  "친절 테마",
+        "subtitle":  "사회정서 학습 중심",
+        "thumb_text":  "친절",
+        "accent":  "from-purple-300 via-violet-300 to-fuchsia-300",
+        "style":  "warm children anthem, gentle beat, choir-like refrain, uplifting harmony",
+        "title_suffix":  "친절 노래",
+        "prompt":  "나눔과 공감을 배울 수 있는 친절 주제의 어린이 노래를 만들어 주세요. 친근하고 명확한 표현을 사용해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/kindness_theme.png"
+    },
+    {
+        "id":  "adventure_walk",
+        "title":  "모험 산책",
+        "subtitle":  "야외 활동 따라부르기",
+        "thumb_text":  "모험",
+        "accent":  "from-green-300 via-emerald-300 to-teal-300",
+        "style":  "march-like kids song, upbeat percussion, whistling lead, movement-friendly pulse",
+        "title_suffix":  "모험 노래",
+        "prompt":  "야외 활동에 어울리는 어린이 모험 노래를 만들어 주세요. 움직임을 유도하는 구호와 쉬운 반복 문장을 포함해 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/adventure_walk.png"
+    },
+    {
+        "id":  "school_ready",
+        "title":  "학교 준비",
+        "subtitle":  "등교 전 자신감 업",
+        "thumb_text":  "학교",
+        "accent":  "from-blue-300 via-indigo-300 to-violet-300",
+        "style":  "confidence kids pop, clear rhythm, positive hook, supportive vocal",
+        "title_suffix":  "학교 노래",
+        "prompt":  "아이들이 학교 가기 전에 자신감과 기대감을 가질 수 있도록 긍정적인 준비 노래를 만들어 주세요.",
+        "image_url":  "/images/kids-theme/mcp-premium/school_ready.png"
+    }
+]

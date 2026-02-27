@@ -1,0 +1,29 @@
+# OMU - All requests to index.php
+
+DirectoryIndex index.php
+
+<IfModule mod_authz_core.c>
+    <Files "favicon.ico">
+        Require all granted
+    </Files>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Route browser default favicon request to PNG logo
+    RewriteRule ^favicon\.ico$ /images/omu-logo.png [L,NC]
+
+    # Serve existing files directly
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # Route all other requests through index.php
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# Fallback non-existing paths to index.php
+ErrorDocument 404 /index.php
+
+Options -Indexes +FollowSymLinks
